@@ -151,6 +151,7 @@
     <details><summary data-t="q6"></summary><p data-t="a6"></p></details>
     <details><summary data-t="q7"></summary><p data-t="a7"></p></details>
     <details><summary data-t="q8"></summary><p data-t="a8"></p></details>
+    <details><summary data-t="q8"></summary><p data-t="a8"></p></details>
   </section>
 
   <footer>
@@ -178,7 +179,7 @@ const TEXT = {
     f1t: "40 sons de film", f1: "Cinq familles : souffles, claviers doux, lumières, ombres et néon façon années 80. Prêts pour composer à l'image.",
     f2t: "Le carnet de croquis", f2: "Le FM-1 écoute en permanence. Une idée te plaît ? Maintiens REC : il garde ta dernière phrase. Encore : une phrase plus loin.",
     f3t: "Le magnéto", f3: "OCT- et OCT+ ensemble : il joue tes morceaux et tes croquis en boucle, bobines qui tournent. Tu peux jouer par-dessus.",
-    f4t: "Ta liste", f4: "Maintiens SEQ : la liste de tes morceaux et de tes croquis apparaît sur le magnéto. Le potard 1 choisit, REC deux fois efface, lâcher SEQ joue ton choix.",
+    f4t: "Ta liste", f4: "Maintiens SEQ une seconde : la liste de tes morceaux et de tes croquis apparaît sur le magnéto. Le potard 1 choisit, REC deux fois efface, lâcher SEQ joue ton choix.",
     f5t: "Un vrai moteur FM", f5: "Le moteur du plugin Modular Town : modulateur avec feedback, second modulateur, delay ping-pong, réverbe à plaque et l'« île ».",
     f6t: "Trois pistes", f6: "Trois parties de synthé avec séquenceur et arpégiateur, hérités de Felucca. Sans batterie : ici, on écrit.",
     howTitle: "L'installer",
@@ -195,6 +196,7 @@ const TEXT = {
     q6: "Je peux mettre ma propre musique dans le magnéto ?", a6: "Oui : glisse tes fichiers .mid dans le Carnet, ils partent sur le FM-1. Jusqu'à 20 morceaux, tous les canaux jouent sur le son choisi.",
     q8: "Mon FM-1 est un modèle récent ?", a8: "Pas encore testé. Les FM-1 vendus depuis fin 2026 (le logo imprimé sur la façade) ont une autre puce de mémoire : Modular One 0.3 la reconnaît, comme Felucca et d'autres firmwares, mais l'auteur n'a pas pu le tester sur un FM-1 récent : tu l'installes sans garantie. Si tu essaies, fais un croquis, éteins, rallume, et dis-nous s'il est toujours là. Les versions 0.1 et 0.2 ne la connaissaient pas : sur un FM-1 récent, elles ne gardaient rien et refusaient les mises à jour. Dans ce cas, la page d'installation explique comment le récupérer.",
     q7: "Je peux passer à Modular Koi, et revenir ?", a7: "Oui, quand tu veux : chaque page d'installation dit ce qu'il y a sur ton FM-1 avant d'écrire. Tes croquis et tes morceaux sont gardés au même endroit par les deux : tu les retrouves en changeant.",
+    q8: "Il peut se synchroniser à une autre machine ?", a8: "Oui (0.5.9) : page GLO, CLK sur USB ou TRS (la prise jack). Le séquenceur, l'arpégiateur, le delay et le slicer suivent son tempo, ses départs et ses arrêts. Lance-la en cours de morceau, ou appuie sur PLAY pendant qu'elle joue : le FM-1 la rejoint au bon endroit. Le magnéto garde son propre temps.",
     based: "Basé sur", thanks: "Merci à lui du fond du cœur.",
     license: "Logiciel libre GPL-3.0, sans garantie. Code source :", tm: "M-VAVE et FM-1 sont des marques de leurs propriétaires. Modular One n'est ni fait ni soutenu par M-VAVE ou Hügelton Instruments.",
   },
@@ -213,7 +215,7 @@ const TEXT = {
     f1t: "40 film sounds", f1: "Five families: breaths, soft keys, lights, shadows and 80's neon. Ready for scoring to picture.",
     f2t: "The sketchbook", f2: "The FM-1 always listens. Like an idea? Hold REC: it keeps your last phrase. Again: one phrase further back.",
     f3t: "The tape player", f3: "OCT- and OCT+ together: it plays your songs and sketches in a loop, reels turning. You can play over it.",
-    f4t: "Your list", f4: "Hold SEQ: the list of your songs and sketches shows over the tape player. Knob 1 chooses, REC twice erases, letting go of SEQ plays your choice.",
+    f4t: "Your list", f4: "Hold SEQ for a second: the list of your songs and sketches shows over the tape player. Knob 1 chooses, REC twice erases, letting go of SEQ plays your choice.",
     f5t: "A real FM engine", f5: "The Modular Town plugin's engine: modulator with feedback, a second modulator, ping-pong delay, plate reverb and the \"island\".",
     f6t: "Three tracks", f6: "Three synth parts with sequencer and arpeggiator, from Felucca. No drums: here, you write.",
     howTitle: "Install it",
@@ -230,6 +232,7 @@ const TEXT = {
     q6: "Can I put my own music in the tape player?", a6: "Yes: drop your .mid files in the Carnet and they go to the FM-1. Up to 20 songs; every channel plays on the chosen sound.",
     q8: "My FM-1 is a recent one?", a8: "Not tested yet. FM-1s sold from late 2026 (the logo printed on the front) have another memory chip: Modular One 0.3 recognises it, as Felucca and other firmwares do, but the author could not test it on a recent FM-1: you install it with no guarantee. If you try, make a sketch, switch off and on, and tell us whether it is still there. Versions 0.1 and 0.2 did not: on a recent FM-1 they kept nothing and refused updates. If that is your case, the install page explains how to recover it.",
     q7: "Can I switch to Modular Koi, and back?", a7: "Yes, whenever you like: each install page says what is on your FM-1 before writing. Both keep your sketches and songs in the same place: you find them again when you switch.",
+    q8: "Can it sync to another machine?", a8: "Yes (0.5.9): GLO page, CLK on USB or TRS (the jack). The sequencer, the arpeggiator, the delay and the slicer follow its tempo, its starts and stops. Start it mid-song, or press PLAY while it plays: the FM-1 joins it in the right place. The tape player keeps its own time.",
     based: "Based on", thanks: "Heartfelt thanks to him.",
     license: "Free software, GPL-3.0, no warranty. Source:", tm: "M-VAVE and FM-1 are trademarks of their respective owners. Modular One is not made or supported by M-VAVE or Hügelton Instruments.",
   },

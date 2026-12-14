@@ -68,7 +68,23 @@ static volatile uint32_t so_w, so_r;
 /* MIDI rings: 4-byte USB-MIDI event packets */
 #define MQ 64u
 static uint32_t midi_in_q[MQ], midi_out_q[MQ];
+static uint32_t midi_in_ms[MQ];                       /* Felucca: fm1_ms at arrival (the MIDI clock's timestamps) */
+static uint8_t midi_in_source[MQ];                    /* 1 USB, 2 TRS (G_CLOCK USB / TRS follows one of them) */
+static volatile uint32_t fm1_ms;                      /* also declared by core.h; parser-only host tests */
 static volatile uint32_t mi_w, mi_r, mo_w, mo_r;
+
+static int midi_enqueue(uint32_t pkt, uint32_t source)   /* TIMER5 ISR (usb_poll, uart_midi_poll) */
+{
+    uint32_t at = mi_w % MQ;
+    if (mi_w - mi_r >= MQ)
+        return 0;
+    midi_in_q[at] = pkt;
+    midi_in_ms[at] = fm1_ms;
+    midi_in_source[at] = (uint8_t)source;
+    RING_PUBLISH();
+    mi_w++;
+    return 1;
+}
 
 static void midi_out_event(uint32_t pkt)            /* from the audio ISR */
 {
@@ -459,10 +475,14 @@ static void ep1_rx(void)
             uint32_t k, nb = cin == 4u || cin == 7u ? 3u : cin == 6u ? 2u : 1u;
             for (k = 0; k < nb; k++)
                 sysex_byte(ep1rx[i + 1 + k]);
-        } else if (cin >= 8u && cin <= 0xEu && mi_w - mi_r < MQ) {
-            midi_in_q[mi_w % MQ] = pkt;
-            RING_PUBLISH();
-            mi_w++;
+        } else if (cin == 0xFu) {                       /* single byte: the realtime the clock needs */
+            uint32_t st = ep1rx[i + 1];
+            if (st == 0xF8u || st == 0xFAu || st == 0xFBu || st == 0xFCu)
+                midi_enqueue(0xFu | st << 8, 1u);
+        } else if (cin == 3u && (pkt >> 8 & 0xFFu) == 0xF2u) {   /* Song Position Pointer (0.5.7): the clock's place */
+            midi_enqueue(pkt, 1u);
+        } else if (cin >= 8u && cin <= 0xEu) {
+            midi_enqueue(pkt, 1u);
         }
     }
     usb.rx_pkts++;

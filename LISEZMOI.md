@@ -42,6 +42,14 @@ Hügelton Instruments ou par M-VAVE.
   morceaux.
 - **`tools/fm1_songs.py`** : la même chose en ligne de commande : envoie tes morceaux (`load dossier/`), récupère tes croquis en
   fichiers MIDI (`sketches dossier/`).
+- **La synchro MIDI** (0.5, 0.5.9) : le FM-1 suit le tempo d'une autre machine (une boîte à rythmes, une
+  groovebox, un DAW…). Page GLO (GLOBAL), réglage **CLK** : INT (son propre tempo), USB ou TRS (la prise jack).
+  Le séquenceur, l'arpégiateur, le delay et le slicer suivent la clock du maître, sans dériver, et ses Start, Stop
+  et Continue. Un maître lancé en cours de morceau (Song Position + Continue) est rejoint en place ; PLAY sur le
+  FM-1 pendant que le maître joue le rejoint au temps suivant, chaque piste sur le pas où elle serait (toutes les
+  mesures). Le tempo du maître s'affiche souligné en haut à droite ; la lumière PLAY bat avec lui. Si la clock
+  s'arrête plus d'une demi-seconde, la lecture s'arrête (« NO CLOCK »). Le magnéto et le carnet gardent leur
+  propre temps. Les Pocket Operators (synchro par impulsions audio) ne sont pas pris en charge.
 - Trois pistes de synthé. La piste batterie de Felucca a été retirée.
 
 Tous les détails (pages, potards, notes techniques) : [MODULAR_TOWN.md](MODULAR_TOWN.md).
@@ -65,13 +73,13 @@ Avant d'installer :
 3. Si une installation échoue et que le FM-1 ne démarre plus, l'outil de récupération est
    [FM-1-transporter](https://github.com/kurogedelic/FM-1-transporter).
 
-**En ligne de commande** à la place : téléchargez `modular-one-0.4.3.fwsc` (page Releases, ou
+**En ligne de commande** à la place : téléchargez `modular-one-0.5.9.fwsc` (page Releases, ou
 `docs/firmware/` dans ce dépôt), puis :
 
 ```
 pip3 install mido python-rtmidi
 python3 tools/fm1_install.py --info
-python3 tools/fm1_install.py modular-one-0.4.3.fwsc
+python3 tools/fm1_install.py modular-one-0.5.9.fwsc
 ```
 
 `--info` trouve seulement le FM-1 et n'écrit rien.
@@ -79,8 +87,8 @@ python3 tools/fm1_install.py modular-one-0.4.3.fwsc
 **Revenir en arrière** : réinstallez le firmware officiel avec l'outil M-UPGRADE de M-VAVE
 (m-vave.com, rubrique Downloads).
 
-SHA-256 de `modular-one-0.4.3.fwsc` :
-`927b5f02086695c66eae2e5150bc01df92b20dc920f601b11be46b84b9644eb8`
+SHA-256 de `modular-one-0.5.9.fwsc` :
+`00e478b5e6001ce77fc6cdccf4dbf99406ad70868801a06f21a651936c30305a`
 
 ## Compiler depuis les sources
 
@@ -94,6 +102,8 @@ Comme Felucca : voir [BUILDING.md](BUILDING.md). Un guide en français pour Mac 
 - Felucca : Copyright (C) 2026 Leo Kuroshita (@kurogedelic), Hügelton Instruments. Le README
   d'origine de Felucca est conservé dans [README_FELUCCA.md](README_FELUCCA.md).
 - Modifications de Modular One : Copyright (C) 2026 Alexis Arakis, publiées sous GPL-3.0-only.
+- La synchro MIDI vient de Felucca 1.8.4 (`firmware/src/midi_clock.c`) : contributions de ChanceTheMaker et
+  keremimo, conservation de la phase par Felix Gebhard (Felucca PR #269).
 - Les éléments tiers gardent leur propre licence, listée dans `LICENSING.md`.
 - « Felucca » et « Hügelton Instruments » sont des noms de Hügelton Instruments.
   « M-VAVE » et « FM-1 » sont des marques de leurs propriétaires respectifs.

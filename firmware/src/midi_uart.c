@@ -4,14 +4,15 @@
  * RX DMA into a 128-byte ring, polled from the TIMER5 ISR (no UART IRQ).
  * Built only with FELUCCA_UART=1. Channel messages go into midi_in_q next to
  * USB, as USB-MIDI packets (cable 0, CIN = status >> 4), so seq.c routes them by
- * channel as it does USB; realtime, system common and SysEx are dropped. */
+ * channel as it does USB; Clock, Start, Continue and Stop too (G_CLOCK TRS); system common and SysEx
+ * are dropped. */
 #include "../hal/fm1_uart.h"   /* registers; relative, so the host tests find it too */
 
 #define UM_RING 128u
 static volatile uint8_t um_ring[UM_RING] __attribute__((aligned(16)));
 static struct {
     uint32_t rd, pend, bytes, drops, msgs;
-    uint8_t st, need, got, d0, sysex;
+    uint8_t st, need, got, d0, sysex, spp;
 } um;
 
 static void uart_midi_init(void)                   /* before timer5_start(): PORTH RMW */
@@ -26,13 +27,35 @@ static uint32_t um_len(uint32_t s)                 /* data bytes of a channel st
 
 static void um_byte(uint32_t b)
 {
-    if (b >= 0xF8u)
-        return;                                    /* realtime: ignored, state kept */
+    if (b >= 0xF8u) {                              /* realtime: the clock's (Felucca), running status kept */
+        if (b == 0xF8u || b == 0xFAu || b == 0xFBu || b == 0xFCu) {
+            if (midi_enqueue(0xFu | b << 8, 2u))
+                um.msgs++;
+            else
+                um.drops++;
+        }
+        return;
+    }
     if (b & 0x80u) {
         um.sysex = b == 0xF0u;
         um.st = b < 0xF0u ? (uint8_t)b : 0;        /* system common/SysEx cancel running status */
+        um.spp = b == 0xF2u;                       /* 0.5.7: Song Position Pointer (two data bytes) */
         um.need = (uint8_t)um_len(b);
         um.got = 0;
+        return;
+    }
+    if (um.spp) {
+        if (!um.got) {
+            um.d0 = (uint8_t)b;
+            um.got = 1;
+        } else {
+            um.spp = 0;
+            um.got = 0;
+            if (midi_enqueue(0x3u | 0xF2u << 8 | (uint32_t)um.d0 << 16 | b << 24, 2u))
+                um.msgs++;
+            else
+                um.drops++;
+        }
         return;
     }
     if (um.sysex || !um.st)
@@ -46,10 +69,7 @@ static void um_byte(uint32_t b)
         uint32_t d1 = um.need == 2u ? um.d0 : b, d2 = um.need == 2u ? b : 0u;
         uint32_t pkt = (um.st >> 4) | (uint32_t)um.st << 8 | d1 << 16 | d2 << 24;
         um.got = 0;
-        if (mi_w - mi_r < MQ) {
-            midi_in_q[mi_w % MQ] = pkt;
-            RING_PUBLISH();
-            mi_w++;
+        if (midi_enqueue(pkt, 2u)) {
             um.msgs++;
         } else {
             um.drops++;

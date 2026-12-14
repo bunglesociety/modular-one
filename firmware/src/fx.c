@@ -93,9 +93,15 @@ static inline void master_out(int32_t *l, int32_t *r)
 
 /* length of one division (N_DIV order) in samples at the song tempo */
 static const uint8_t DIV_DEN[6] = {1, 2, 4, 8, 3, 6};    /* beats = 1 / DEN */
+static uint32_t midi_beat_samples;                    /* zero until an external clock has a measured tempo */
+static uint32_t beat_samples(void)
+{
+    uint32_t bpm = song.g[G_BPM] >= 40 ? (uint32_t)song.g[G_BPM] : 120u;
+    return song.g[G_CLOCK] && midi_beat_samples ? midi_beat_samples : (uint32_t)FS * 60u / bpm;
+}
 static uint32_t div_samples(uint32_t div)
 {
-    return (uint32_t)FS * 60u / (uint32_t)song.g[G_BPM] / DIV_DEN[div % 6u];
+    return beat_samples() / DIV_DEN[div % 6u];
 }
 
 static uint32_t delay_samples(void)
@@ -208,7 +214,7 @@ static void m1_chime(int32_t *l, int32_t *r, uint32_t n)
     }
 }
 
-static void mix_block(int32_t *out, uint32_t n)
+static inline __attribute__((always_inline)) void mix_block(int32_t *out, uint32_t n)
 {
     uint32_t i;
     for (i = 0; i < n; i++)

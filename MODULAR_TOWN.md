@@ -29,6 +29,8 @@ Status: **beta**, runs on the author's FM-1, not yet tested on other units. See 
 | `firmware/src/seq.c` | 0.2: the player (several pieces, OCT+ next, OCT- restart / twice previous, 1.5 s between pieces) and the sketchbook ring (every note played, keys and MIDI in; phrases split by 4 s of silence) |
 | `firmware/src/m1_book.c` | 0.2: songs (sample slot 3) and sketches (slot 2) in flash, REC held keeps a sketch; editor cmds 40-46 in `editor.c` |
 | `tools/fm1_songs.py` | 0.2: send MIDI files as songs, get the sketches back as MIDI files |
+| `firmware/src/midi_clock.c` | 0.5: external MIDI clock, from Felucca 1.8.4: CLK INT / USB / TRS (GLOBAL page); USB and TRS realtime stamped on arrival (`usb.c` midi_enqueue, `midi_uart.c`); the sequencer and the ARP advance on a fixed grid (24000 units a quarter, `seq.c` midi_grid_advance) so they never drift from the pulses; Start / Stop / Continue; no clock for 0.5 s stops the play (NO CLOCK); the header shows the master's tempo, underlined |
+| `tests/midi_clock_test.c` | 0.5: 5 minutes at 60..200 BPM with jitter on USB and TRS (every step on its pulse), tempo changes, the transport, a pulled cable, the source, the ARP |
 | `tests/m1_book_test.c` | 0.2: phrases, depth, held keys, the 2-minute window, the ring, the player's controls |
 
 All the other Felucca engines are still there. Felucca's fourth track, the GM drum track, is gone

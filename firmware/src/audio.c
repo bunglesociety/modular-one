@@ -22,7 +22,7 @@ static volatile uint32_t audio_halves, audio_max_us;
 static int16_t scope_buf[SCOPE_N];
 static uint32_t scope_w;
 
-static void audio_block(int32_t *out, uint32_t n)       /* mix (fx.c), then Q15 -> 24 bit */
+static inline __attribute__((always_inline)) void audio_block(int32_t *out, uint32_t n)   /* mix (fx.c), then Q15 -> 24 bit; (0.5.7: kept inline in the ISR, as before) */
 {
     uint32_t i;
     mix_block(out, n);
@@ -73,20 +73,19 @@ static void shed_voice(void)
     }
 }
 
+static volatile uint32_t t5_nested_ticks;             /* 0.5.7: TIMER5's ticks nested in this half (main.c) */
 void fm1_alnk0_irq(void)                       /* via isr_alnk0 (hal/fm1_isr.S) */
 {
-    uint8_t p = fm1_audio_pending();
-    uint32_t t0 = fm1_ticks();
+    uint8_t p;
+    uint32_t t0;
+    felucca_dbg.in_audio = 1;                   /* first: TIMER5 nests from here on (main.c) */
+    p = fm1_audio_pending();
+    t0 = fm1_ticks();
+    t5_nested_ticks = 0;
     fm1_audio_ack_aux(p);
-    felucca_dbg.in_audio = 1;
     if (p & FM1_AUDIO_HALF) {
         uint32_t half = fm1_audio_free_half(), b, us;
-        /* Modular Town FM: the LEDs go dark while the half renders. The 10 kHz scan
-         * (TIMER5) waits for this IRQ, so the column it had just lit stayed on for the
-         * whole render (milliseconds at a high load): a random LED flashed brighter, a
-         * visible flicker. Dark, every column keeps the same share; the next tick
-         * relights the scan. */
-        fm1__led_lines(0);
+        /* (0.5.7: the LEDs no longer go dark here: TIMER5 nests into the render and the scan goes on) */
         int32_t *o = &abuf[half * HALF_WORDS];
         if (shed_req) {
             shed_req = 0;
@@ -96,11 +95,14 @@ void fm1_alnk0_irq(void)                       /* via isr_alnk0 (hal/fm1_isr.S) 
             audio_block(o + 2u * b, CTL);
         fm1_audio_ack_half();
         audio_halves++;
-        us = (fm1_ticks() - t0) / FM1_TICKS_PER_US;
+        {   /* the deadline sees all (TIMER5 nested included); the CPU figures the render alone */
+            uint32_t all = fm1_ticks() - t0;
+            if (all / FM1_TICKS_PER_US * 100u > (HALF_FRAMES * 1000000u / FS) * 85u)
+                shed_req = 1;
+            us = (all - t5_nested_ticks) / FM1_TICKS_PER_US;
+        }
         if (us > audio_max_us)
             audio_max_us = us;
-        if (us * 100u > (HALF_FRAMES * 1000000u / FS) * 85u)
-            shed_req = 1;
         song.cpu_q8 = (song.cpu_q8 * 15u + (us * 256u) / (HALF_FRAMES * 1000000u / FS)) / 16u;
         if (fm1_audio_free_half() != half)
             felucca_dbg.late++;                         /* the DMA moved on while we rendered */

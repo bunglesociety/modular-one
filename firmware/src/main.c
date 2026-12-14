@@ -6,38 +6,50 @@ extern uint32_t _data_start[], _data_end[], _data_load[], _bss_start[], _bss_end
 extern uint32_t _pool_start[], _pool_end[], _rt_start[], _rt_end[], _rt_load[];
 
 
+/* 0.5.7, from Felucca (1.0, #258): TIMER5 outranks ALNK0, so the scan keeps its 100 us pace while a half buffer
+ * renders. Before, the ticks stopped for the whole render (several ms loaded, more with an external clock): the
+ * LEDs went dark that long (a visible flicker) and the encoders lost frames. Nested in ALNK0 it scans GPIO
+ * (fm1_in), counts ms and polls the TRS input into the MIDI ring, timestamped at 2 kHz even during a render (a
+ * steadier external clock). The timer stays the ring's only producer and ALNK0 its only consumer; usb_poll is
+ * still deferred to a tick outside the render. The time spent nested is handed to the audio ISR (CPU figure). */
 void fm1_timer5_irq(void)
 {
-    static uint32_t sub;
+    static uint32_t sub, owed;
+    uint32_t t0 = fm1_ticks();
     fm1_timer5_ack();
     felucca_dbg.timer_irqs++;
-    if (felucca_dbg.in_audio)
-        felucca_dbg.nested++;                      /* only possible if this IRQ outranks ALNK0 */
     fm1_input_tick();
-    if (sub % 5u == 0u)
-        usb_poll();                             /* 2 kHz: all USB SIE traffic lives here */
-#if FELUCCA_UART
-    if (sub % 5u == 2u)
-        uart_midi_poll();                       /* 2 kHz: <= ~7 bytes per call at 31250 baud */
-#endif
-    if (++sub == 10u)
-        sub = 0;
-    {   /* milliseconds from the 24 MHz TIMER4: TIMER5 ticks coalesce while ALNK0 renders */
+    {   /* milliseconds from the 24 MHz TIMER4 (robust to a late tick) */
         static uint32_t last, acc;
-        uint32_t now = fm1_ticks();
-        acc += now - last;
-        last = now;
+        acc += t0 - last;
+        last = t0;
         while (acc >= 1000u * FM1_TICKS_PER_US) {
             acc -= 1000u * FM1_TICKS_PER_US;
             fm1_ms++;
         }
     }
+    if (sub % 5u == 0u)
+        owed |= 1u;                             /* 2 kHz: all USB SIE traffic lives here */
+#if FELUCCA_UART
+    if (sub % 5u == 2u)
+        uart_midi_poll();                       /* 2 kHz, during the render too */
+#endif
+    if (++sub == 10u)
+        sub = 0;
+    if (felucca_dbg.in_audio) {
+        felucca_dbg.nested++;
+        t5_nested_ticks += fm1_ticks() - t0;
+        return;
+    }
+    if (owed & 1u)
+        usb_poll();
+    owed = 0;
 }
 extern void isr_timer5(void);
 
 static void timer5_start(void)                 /* OSC /4 = 6 MHz, PRD 600 -> 10 kHz */
 {
-    fm1_timer5_start(isr_timer5, 1);   /* below ALNK0 (3): no nesting into audio */
+    fm1_timer5_start(isr_timer5, 4);   /* 0.5.7: above ALNK0 (3): the scan nests into the render (fm1_timer5_irq) */
 }
 
 static void hexs(char *b, uint32_t v)

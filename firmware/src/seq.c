@@ -8,6 +8,8 @@
  * channels 2..3 play parts 2..3, any other channel the selected track. A note into an armed track (song.rec) while
  * the transport runs is recorded into its pattern, quantised to its (swung) steps, with its
  * held length as TIE steps (rec_note, rec_hold, rec_release). */
+static uint32_t song_beat_acc;                       /* 0.5.3: samples into the beat (CLK INT) */
+static uint8_t song_beat_on;                         /* the PLAY LED: the first quarter of the beat */
 static const uint16_t SCALE_MASK[] = {
     0xFFF,                                   /* CHR */
     (1 << 0) | (1 << 2) | (1 << 4) | (1 << 5) | (1 << 7) | (1 << 9) | (1 << 11),   /* MAJ */
@@ -34,6 +36,33 @@ static uint8_t last_note = 60;
 static void sk_put(uint32_t note, uint32_t vel);    /* the sketchbook (below) */
 static volatile uint8_t transport_req;   /* 1 start, 2 stop (from the UI) */
 static volatile uint8_t panic_req;       /* bit per track: release every sounding note (preset / engine change) */
+static volatile uint8_t clock_lost;      /* an external clock (G_CLOCK 1 USB, 2 TRS) stopped coming: the play stopped
+                                          * (the UI says so) */
+
+/* External MIDI clock (Felucca 1.8, midi_clock.c). The clock advances exact quarter notes; sequencer / ARP
+ * periods are whole samples. Carry the fractional difference instead of accumulating floor() error each step.
+ * Separate carries keep the polymeter and each ARP rate. */
+#define MIDI_CLOCK_GRID 24000u                    /* fixed units per quarter, divisible by every DIV denominator */
+typedef struct { uint32_t remainder; } midi_grid_t;
+static midi_grid_t midi_seq_grid[NTRK], midi_arp_grid[NPART];
+static void midi_grid_reset(void)
+{
+    uint32_t i;
+    for (i = 0; i < NTRK; i++)
+        midi_seq_grid[i].remainder = 0;
+    for (i = 0; i < NPART; i++)
+        midi_arp_grid[i].remainder = 0;
+}
+static __attribute__((noinline)) uint32_t midi_grid_advance(midi_grid_t *g, uint32_t n, uint32_t div)
+{
+    uint32_t quarter = beat_samples();
+    quarter = (quarter / DIV_DEN[div % 6u]) * DIV_DEN[div % 6u];
+    /* n <= GRID/2 and quarter <= 66150: the numerator fits a uint32_t */
+    uint32_t numerator = n * quarter + g->remainder;
+    uint32_t samples = numerator / MIDI_CLOCK_GRID;
+    g->remainder = numerator % MIDI_CLOCK_GRID;
+    return samples;
+}
 
 static uint32_t trk_index(const track_t *t) { return (uint32_t)(t - trk); }
 
@@ -117,29 +146,10 @@ static void arp_remove(track_t *t, uint32_t note)
     t->nheld = (uint8_t)k;
 }
 
-static void arp_tick(track_t *t, uint32_t n)
+/* one ARP note: the next of the held notes */
+static __attribute__((noinline)) void arp_fire(track_t *t, uint32_t period)
 {
-    uint32_t period = div_samples((uint32_t)t->p[P_ARATE]), cnt, list[64], len = 0, i, j, o;
-    int32_t sw = t->p[P_ASWING] * (int32_t)period / 250;
-    if (t->arp_note) {
-        if (t->arp_off <= n) {
-            trk_note_off(t, t->arp_note);
-            t->arp_note = 0;
-        } else {
-            t->arp_off -= n;
-        }
-    }
-    if (!t->p[P_AMODE] || !t->nheld) {
-        if (!t->nheld && t->arp_note) {
-            trk_note_off(t, t->arp_note);
-            t->arp_note = 0;
-        }
-        return;
-    }
-    t->arp_pos += n;
-    if (t->arp_pos < period + (uint32_t)((t->arp_idx & 1u) ? sw : -sw) && t->arp_pos != 0xFFFFFFF + n)
-        return;
-    t->arp_pos = 0;
+    uint32_t cnt, list[64], len = 0, i, j, o;
     /* build the note list: held notes (sorted or as played) over OCT octaves */
     for (i = 0; i < t->nheld; i++)
         list[i] = t->held[i];
@@ -179,6 +189,61 @@ static void arp_tick(track_t *t, uint32_t n)
         t->arp_off = period * (uint32_t)t->p[P_AGATE] / 128u;
         trk_note_on(t, t->arp_note, 100);
     }
+}
+
+/* external clock: every ARP note due in this advance, the remainder kept (Felucca) */
+static __attribute__((noinline)) void arp_external_due(track_t *t, uint32_t period, int32_t sw)
+{
+    uint32_t duration = period + (uint32_t)((t->arp_idx & 1u) ? sw : -sw);
+    while (t->arp_pos >= duration) {
+        t->arp_pos -= duration;
+        arp_fire(t, period);
+        duration = period + (uint32_t)((t->arp_idx & 1u) ? sw : -sw);
+    }
+    if (t->arp_note) {
+        if (t->arp_off <= t->arp_pos) {
+            trk_note_off(t, t->arp_note);
+            t->arp_note = 0;
+        } else {
+            t->arp_off -= t->arp_pos;
+        }
+    }
+}
+
+/* n: the ARP's advance; gate_n: its notes' (with an external clock and the transport stopped, the ARP waits
+ * for the master, its sounding note still ends) */
+static void arp_tick(track_t *t, uint32_t n, uint32_t gate_n)
+{
+    uint32_t period;
+    int32_t sw;
+    if (t->arp_note) {
+        if (t->arp_off <= gate_n) {
+            trk_note_off(t, t->arp_note);
+            t->arp_note = 0;
+        } else {
+            t->arp_off -= gate_n;
+        }
+    }
+    if (!t->p[P_AMODE] || !t->nheld) {
+        if (!t->nheld && t->arp_note) {
+            trk_note_off(t, t->arp_note);
+            t->arp_note = 0;
+        }
+        return;
+    }
+    period = div_samples((uint32_t)t->p[P_ARATE]);
+    sw = t->p[P_ASWING] * (int32_t)period / 250;
+    t->arp_pos += n;
+    if (t->arp_pos < period + (uint32_t)((t->arp_idx & 1u) ? sw : -sw) && t->arp_pos != 0xFFFFFFF + n)
+        return;
+    if (song.g[G_CLOCK] && t->arp_pos != 0xFFFFFFFu + n) {
+        arp_external_due(t, period, sw);
+        return;
+    }
+    if (song.g[G_CLOCK])
+        midi_arp_grid[trk_index(t)].remainder = 0;
+    t->arp_pos = 0;
+    arp_fire(t, period);
 }
 
 /* -------------------------------------------------------- note input --- */
@@ -336,6 +401,7 @@ static void keyboard_block(void)
 static void seq_start(void)
 {
     uint32_t i;
+    midi_grid_reset();
     for (i = 0; i < NTRK; i++) {                   /* every track from its step 0, together */
         track_t *t = &trk[i];
         t->seq_idx = (uint16_t)(t->p[P_SLEN] - 1);
@@ -344,6 +410,8 @@ static void seq_start(void)
         t->rh_n = 0;
     }
     song.tick = 0;
+    song_beat_acc = 0;
+    song_beat_on = 1;
     song.playing = 1;
     slicer_start();                                /* slicer.c: its step 0 with the sequencer's */
 }
@@ -358,10 +426,30 @@ static void seq_release(track_t *t)
     t->slide_glide = 0;                             /* live MONO / LEG keys must not glide after it */
 }
 
+/* 0.5.7: the steps every track would be on after `clocks` MIDI clocks from the master's Start (called on a beat,
+ * where every division's steps meet: 1/4 24 clocks, 1/8 12, 1/16 6, 1/32 3, 8T 8, 16T 4) */
+static void seq_place(uint32_t clocks)
+{
+    uint32_t i;
+    for (i = 0; i < NTRK; i++) {
+        track_t *t = &trk[i];
+        uint32_t len = t->p[P_SLEN] ? (uint32_t)t->p[P_SLEN] : 1u;
+        uint32_t cps = 24u / DIV_DEN[(uint32_t)t->p[P_SDIV] % 6u];
+        uint32_t k = (clocks / cps) % len;
+        t->seq_idx = (uint16_t)((k + len - 1u) % len);   /* (seq_tick: the next step is k) */
+    }
+}
+
 static void seq_stop(void)
 {
     uint32_t i;
     song.playing = 0;
+    if (song.g[G_CLOCK])                           /* external clock: the arp stops with the transport, */
+        for (i = 0; i < NPART; i++)                /* its sounding note too (HOLD keeps the latched chord) */
+            if (trk[i].arp_note) {
+                trk_note_off(&trk[i], trk[i].arp_note);
+                trk[i].arp_note = 0;
+            }
     for (i = 0; i < NTRK; i++) {
         seq_release(&trk[i]);
         trk[i].rh_n = 0;                           /* a recorded note held over the stop: as far as it got */
@@ -413,6 +501,8 @@ static void seq_step(track_t *t, const step_t *s, uint32_t period, uint32_t skip
 static void seq_tick(track_t *t, uint32_t n)
 {
     uint32_t period = div_samples((uint32_t)t->p[P_SDIV]), len = (uint32_t)t->p[P_SLEN];
+    if (song.g[G_CLOCK])                           /* external clock: n is in MIDI_CLOCK_GRID units */
+        n = midi_grid_advance(&midi_seq_grid[trk_index(t)], n, (uint32_t)t->p[P_SDIV]);
     if (t->seq_n && !t->seq_hold) {
         if (t->seq_off <= n)
             seq_release(t);
@@ -809,12 +899,28 @@ static uint32_t sk_extract(uint32_t depth, uint8_t *out, uint32_t max, uint32_t 
 }
 
 /* everything that happens between two rendered blocks */
+#include "midi_clock.c"                            /* external MIDI clock (Felucca): USB or TRS */
+
 static void events_block(uint32_t n)
 {
-    uint32_t i, pr;
+    uint32_t i, pr, seq_n = n;
+    uint32_t clock_mode = (uint32_t)song.g[G_CLOCK];
     sk_clock += n;
+    if (midi_clock.mode != clock_mode) {               /* CLK changed: stop, forget the old clock */
+        seq_stop();
+        memset(&midi_clock, 0, sizeof midi_clock);
+        midi_clock.mode = (uint8_t)clock_mode;
+        midi_beat_samples = 0;
+    }
     if (transport_req == 1u) {
-        seq_start();
+        if (clock_mode && midi_clock.join)
+            midi_clock.join = 0;                       /* PLAY again while waiting: never mind */
+        else if (clock_mode && midi_clock.mpos_ok && midi_clock.mrun && fm1_ms - midi_clock.mlast_ms < 500u)
+            midi_clock.join = 1;                       /* 0.5.7: the master is playing: join it in place, next beat */
+        else if (clock_mode)
+            midi_clock_transport(0xFAu, fm1_ms);       /* PLAY with CLK USB / TRS: waits for the master's clock */
+        else
+            seq_start();
         transport_req = 0;
     } else if (transport_req == 2u) {
         seq_stop();
@@ -848,18 +954,94 @@ static void events_block(uint32_t n)
     keyboard_block();
     demo_block(n);
     while (mi_r != mi_w) {                            /* USB-MIDI (and TRS) in */
-        uint32_t pkt = midi_in_q[mi_r % MQ], st = (pkt >> 8) & 0xF0u, ch = (pkt >> 8) & 0x0Fu;
+        uint32_t at = mi_r % MQ, pkt = midi_in_q[at], status = (pkt >> 8) & 0xFFu;
+        uint32_t st = status & 0xF0u, ch = status & 0x0Fu;
         uint32_t d1 = (pkt >> 16) & 0x7Fu, d2 = (pkt >> 24) & 0x7Fu;
+        uint32_t source = midi_in_source[at] ? midi_in_source[at] : 1u, ms = midi_in_ms[at];
         mi_r++;
-        if (st == 0x90u && d2)
+        if (status >= 0xF8u) {                        /* Clock, Start, Continue, Stop: from the CLK source only */
+            if (clock_mode == source) {
+                if (status == 0xF8u) {
+                    /* 0.5.7: PLAY while the master runs (or its Continue from a Song Position) waits for the master's
+                     * next beat, then every track starts on the step it would be on had it played since the
+                     * master's Start: in place, whatever the metre, the lengths and the divisions */
+                    if (midi_clock.join && midi_clock.mrun && midi_clock.mpos % 24u == 0u) {
+                        midi_clock.join = 0;
+                        midi_clock_transport(0xFAu, ms);
+                        seq_place(midi_clock.mpos);
+                    }
+                    if (midi_clock.mrun)
+                        midi_clock.mpos++;
+                    midi_clock.mlast_ms = ms;
+                    midi_clock_pulse(ms);
+                } else {
+                    midi_clock.join = 0;
+                    if (status == 0xFAu) {                 /* the master's Start: its bar 1 */
+                        midi_clock.mpos = 0;
+                        midi_clock.mpos_ok = midi_clock.mrun = 1;
+                        midi_clock.spp_new = 0;
+                        midi_clock_transport(status, ms);
+                    } else if (status == 0xFBu && midi_clock.spp_new) {
+                        /* 0.5.7: Continue from a Song Position (the master started mid-song): its place is known */
+                        midi_clock.mpos = midi_clock.spp * 6u;
+                        midi_clock.mpos_ok = midi_clock.mrun = 1;
+                        midi_clock.spp_new = 0;
+                        if (midi_clock.mpos % 24u == 0u) {
+                            midi_clock_transport(0xFAu, ms);
+                            seq_place(midi_clock.mpos);
+                        } else {
+                            seq_stop();
+                            midi_clock.join = 1;           /* (from its next beat) */
+                        }
+                    } else if (status == 0xFBu) {
+                        midi_clock.mrun = 1;
+                        midi_clock_transport(status, ms);
+                    } else {
+                        midi_clock.mrun = 0;
+                        midi_clock_transport(status, ms);
+                    }
+                }
+            }
+        } else if (status == 0xF2u) {                 /* 0.5.7: Song Position Pointer, from the CLK source */
+            if (clock_mode == source) {
+                midi_clock.spp = d1 | d2 << 7;
+                midi_clock.spp_new = 1;
+            }
+        } else if (st == 0x90u && d2)
             input_on(midi_route(ch, d1, 1), d1, d2);
         else if (st == 0x80u || st == 0x90u)
             input_off(midi_route(ch, d1, 0), d1);
     }
+    if (clock_mode) {
+        seq_n = 0;
+        if (song.playing) {
+            uint32_t last = midi_clock.have_pulse ? midi_clock.last_ms : midi_clock.start_ms;
+            if (fm1_ms - last > 500u) {
+                seq_stop();                           /* cable loss must not leave a running held note */
+                midi_clock.tempo_valid = 0;
+                clock_lost = (uint8_t)clock_mode;
+            } else
+                seq_n = midi_clock_advance(fm1_ms);
+        }
+    }
     for (i = 0; i < NTRK; i++)
-        seq_tick(&trk[i], n);
-    for (i = 0; i < NPART; i++)
-        arp_tick(&trk[i], n);
-    if (song.playing)
+        seq_tick(&trk[i], seq_n);
+    for (i = 0; i < NPART; i++) {
+        uint32_t arp_n = clock_mode ? midi_grid_advance(&midi_arp_grid[i], seq_n, (uint32_t)trk[i].p[P_ARATE]) : n;
+        arp_tick(&trk[i], arp_n, clock_mode && song.playing ? arp_n : n);
+    }
+    if (song.playing) {
         song.tick++;
+        /* 0.5.3: the PLAY LED beats with the tempo (lit the first quarter of each beat): the master's clock
+         * when CLK follows one, else the song's BPM */
+        if (clock_mode) {
+            song_beat_on = (uint8_t)(midi_clock.pos % MIDI_CLOCK_GRID < MIDI_CLOCK_GRID / 4u);
+        } else {
+            uint32_t b = beat_samples();
+            song_beat_acc += n;
+            while (song_beat_acc >= b)
+                song_beat_acc -= b;
+            song_beat_on = (uint8_t)(song_beat_acc < b / 4u);
+        }
+    }
 }

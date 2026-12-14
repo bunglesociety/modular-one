@@ -708,7 +708,7 @@ static void city_draw(void)
             barge_start(&city.barge[0], 0);                     /* one barge already on its way */
             city.barge[0].x8 = (city.barge[0].dir > 0 ? 30 : 150) * 256;
             city.barge[0].drawn = (int16_t)(city.barge[0].x8 >> 8);
-            city.isle = TSEL->p[P_E6] ? 32u : 0u;
+            city.isle = mt_city_ile ? 32u : 0u;           /* 0.5.9: as the sound (any TOWN part), not one track */
         }
         city.shown = 1;
         city.head_sig = 0;
@@ -731,7 +731,7 @@ static void city_draw(void)
     pk = clamp(pk, 0, 32767);
     city.lev = pk > city.lev ? pk : city.lev - city.lev / 12;
     city.lev_slow += (city.lev - city.lev_slow) / 24;
-    isle_t = TSEL->p[P_E6] ? 32u : 0u;                         /* the island comes out of the haze in ~2 s */
+    isle_t = mt_city_ile ? 32u : 0u;                           /* the island comes out of the haze in ~2 s (0.5.9: as heard) */
     if (city.isle != isle_t && !(city.tick % 4u))
         city.isle = (uint8_t)(city.isle + (city.isle < isle_t ? 1 : -1));
     nlev = (uint32_t)(k < NPART ? mt_part[k].night30 >> 15 : 0) >> 10;

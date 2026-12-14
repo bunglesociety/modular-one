@@ -372,7 +372,8 @@ static void draw_top(void)
     page_name(ti, &pk, &pn);
     sig = str_hash(0x811C9DC5u, ti) + pk * 7u + pn * 77u + (uint32_t)song.playing * 3u + rec * 5u +
           (uint32_t)(song.octave + 8) * 11u + song.sel * 13131u + (ui.msg_t ? str_hash(7u, ui.msg) : 1u) +
-          (uint32_t)song.g[G_BPM] * 101u + (ui.bpm_t != 0) * 31u + (uint32_t)batt_shown() * 7777u + KC[0];
+          (uint32_t)song.g[G_BPM] * 101u + (ui.bpm_t != 0) * 31u + (uint32_t)batt_shown() * 7777u + KC[0] +
+          (uint32_t)song.g[G_CLOCK] * 523u + (midi_beat_samples != 0u) * 1061u;
     if (!ui.force && sig == m1.top)
         return;
     m1.top = sig;
@@ -405,8 +406,14 @@ static void draw_top(void)
         } else {
             cv_rect(x, 6, 6, 7, M_DIM);
         }
-        fmt_int(b, song.g[G_BPM]);
-        m1_text_r(215, 3, FN_VALS, b, ui.bpm_t ? M_TEXT : M_GREY);
+        if (song.g[G_CLOCK] && !midi_beat_samples) {        /* external clock, no tempo yet: where it comes from */
+            m1_text_r(215, 3, FN_VALS, song.g[G_CLOCK] == 1 ? "USB" : "TRS", M_GREY);
+        } else {
+            fmt_int(b, song.g[G_BPM]);
+            m1_text_r(215, 3, FN_VALS, b, ui.bpm_t ? M_TEXT : M_GREY);
+            if (song.g[G_CLOCK])                              /* the master's tempo: underlined */
+                cv_rect(215 - text_w(FN_VALS, b), 16, text_w(FN_VALS, b), 1, M_TEXT);
+        }
     }
     {
         int32_t lvl = batt_shown(), k;
@@ -1381,7 +1388,7 @@ static void draw_main(void)
           ui.uslot * 104729u + (uint32_t)song.g[G_SLOT] * 13u + KC[0] + ui.page * 31u;
     for (i = 0; i < P_COUNT; i++)
         sig = (sig ^ (uint32_t)t->p[i]) * 16777619u;
-    for (i = G_DTIME; i <= G_CDEPTH; i++)
+    for (i = 0; i < G_COUNT; i++)                    /* 0.5.8: every global (GLOBAL: CLK's blocks follow it) */
         sig = (sig ^ (uint32_t)song.g[i]) * 16777619u;
     switch (kind) {
     case PG_HOME:
@@ -1507,6 +1514,10 @@ static void m1_touch_check(void)
 
 static void ui_tick(void)
 {
+    if (clock_lost) {                                        /* seq.c: PLAY with CLK USB / TRS and no clock coming */
+        ui_message(clock_lost == 1u ? "NO CLOCK (USB)" : "NO CLOCK (TRS)");
+        clock_lost = 0;
+    }
     if (ui.msg_t)
         ui.msg_t--;
     if (ui.bpm_t)

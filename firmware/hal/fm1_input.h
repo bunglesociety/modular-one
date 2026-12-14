@@ -84,6 +84,10 @@ static volatile struct {
     uint32_t frames;
 } fm1_in;
 static uint8_t fm1_led[FM1_NCOL];
+static uint8_t fm1_led_dim[FM1_NCOL];        /* Modular One 0.5.3: lit one scan frame in FM1_LED_DIM, each column on its own frame (soft glow) */
+#ifndef FM1_LED_DIM
+#define FM1_LED_DIM 3u
+#endif
 
 static void fm1__led_lines(uint32_t rowmask)
 {
@@ -268,9 +272,18 @@ static void fm1_input_tick(void)
 {
     uint32_t p = fm1__tick_col, n = p + 1u == FM1_NCOL ? 0u : p + 1u;
     fm1__led_lines(0);
-    fm1_in.raw[p] = (uint8_t)fm1__rows();          /* column p has been latched one tick */
+    {   /* column p has been latched one tick. Modular One 0.5.8: read twice, ~1 us apart, and keep the last frame's
+         * reading when they differ: just after the LEDs go off (more of them lit since the soft glow) a row can
+         * still be settling, and one wrong encoder sample was a phantom click (the island switched on at HOME) */
+        uint32_t r1 = fm1__rows(), r2, t1 = fm1_ticks();
+        while ((uint32_t)(fm1_ticks() - t1) < FM1_TICKS_PER_US)
+            ;
+        r2 = fm1__rows();
+        if (r1 == r2)
+            fm1_in.raw[p] = (uint8_t)r1;
+    }
     fm1__sr_word(0xFFFFu ^ (1u << n) ^ (n < 2u ? 1u << (11u + n) : 0u));
-    fm1__led_lines(fm1_led[n]);
+    fm1__led_lines(fm1_led[n] | ((fm1_in.frames + n) % FM1_LED_DIM == 0u ? fm1_led_dim[n] : 0u));   /* (spread: steadier) */
     fm1__tick_col = (uint8_t)n;
     if (n == 0u)
         fm1__frame();

@@ -351,14 +351,19 @@ static uint32_t preset_at(uint32_t n, uint32_t *k)
 
 static void preset_go(uint32_t n)                    /* load list index n into the selected track */
 {
+    /* 0.5.9: browsing presets never switches the island: ILE stays as it was (off when the track was not TOWN);
+     * it is set on its own page only (EDIT 2), so a stray PRESETS click cannot bring it out */
+    int16_t ile = TSEL->eng_req == MT_ENGINE ? TSEL->p[P_E6] : 0;
     uint32_t k, e = preset_at(n, &k);
     if (e == NENGINES) {
         up_load(k);
-        return;
+    } else {
+        if (e != TSEL->eng_req)
+            select_engine(e);
+        apply_preset(k);
     }
-    if (e != TSEL->eng_req)
-        select_engine(e);
-    apply_preset(k);
+    if (TSEL->eng_req == MT_ENGINE)
+        TSEL->p[P_E6] = ile;
     ui.force = 1;
 }
 

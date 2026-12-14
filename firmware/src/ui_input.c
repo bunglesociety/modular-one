@@ -32,7 +32,7 @@ static uint32_t cur_fam(void) { return ui.home ? FAM_HOME : cur_page()->fam; }
 
 static void ui_leds(void)
 {
-    uint8_t nl[FM1_NCOL] = {0};
+    uint8_t nl[FM1_NCOL] = {0}, dl[FM1_NCOL] = {0};
     uint32_t k, c;
     uint32_t fam = cur_fam();
     static uint8_t ready;
@@ -41,14 +41,20 @@ static void ui_leds(void)
         ready = 1;
     }
     led_put(nl, panel.btn[FAM_BTN[fam]], 1);
-    led_put(nl, panel.btn[B_PLAY], song.playing && ((song.tick / 64u) & 1u) == 0u);   /* blinks: intended */
+    led_put(nl, panel.btn[B_PLAY], song.playing && song_beat_on);   /* 0.5.3: beats with the tempo */
     led_put(nl, panel.btn[B_REC], song.rec != 0u);
     led_put(nl, panel.btn[B_OCTDN], song.octave < 0);
     led_put(nl, panel.btn[B_OCTUP], song.octave > 0);
     for (k = 0; k < 27u; k++)
         led_put(nl, 14u + k, (int)((fm1_in.notes >> k) & 1u));
-    for (c = 0; c < FM1_NCOL; c++)
+    for (k = 0; k < NB; k++)                         /* 0.5.3: every button glows softly, so they show in the dark; */
+        led_put(dl, panel.btn[k], 1);                /* the page's, PLAY on the beat, REC armed... stay bright */
+    for (k = 0; k < 27u; k++)                        /* 0.5.4: the keyboard too, softly; a key played lights up */
+        led_put(dl, 14u + k, 1);
+    for (c = 0; c < FM1_NCOL; c++) {
+        fm1_led_dim[c] = (uint8_t)(dl[c] & ~nl[c]);
         fm1_led[c] = nl[c];
+    }
 }
 
 /* ---------------------------------------------------------- input --- */
@@ -357,7 +363,7 @@ static void ui_input(void)
             int32_t st = demo_on || seq_list ? panel_enc(EN_K1) : 0;   /* (playing: K1 is the list's only) */
             if (seq_down && !seq_t0) {
                 seq_t0 = fm1_ms | 1u;
-            } else if (seq_down && !seq_list && fm1_ms - seq_t0 >= 350u) {
+            } else if (seq_down && !seq_list && fm1_ms - seq_t0 >= 1200u) {  /* 0.5.9: a real hold, 1.2 s (was 350 ms) */
                 seq_list = 1;
                 seq_used = 0;
                 pl_cursor = (uint8_t)(demo_on ? pl_idx : 0u);
@@ -377,6 +383,8 @@ static void ui_input(void)
                     seq_list = 0;
                     pl_del = 0;
                 } else {
+                    if (ui.home || cur_page()->fam != FAM_SEQ)    /* 0.5.8: from elsewhere, always STEP first; */
+                        ui.fam_last[FAM_SEQ] = 0;                  /* a second tap: PATTERN (not the last one seen) */
                     open_family(FAM_SEQ);                          /* a tap: the sequencer's page */
                 }
             }
@@ -500,7 +508,9 @@ static void ui_input(void)
     }
     if ((s = panel_enc(EN_ALGO)) != 0)             /* ALGORITHM: the selected track, on every page */
         track_select((uint32_t)clamp((int32_t)song.sel + (s > 0 ? 1 : -1), 0, NTRK - 1));
-    if ((s = panel_enc(EN_SELECT)) != 0) {          /* SELECT knob = global tempo */
+    if ((s = panel_enc(EN_SELECT)) != 0 && song.g[G_CLOCK]) {   /* external clock: the master sets the tempo */
+        ui_message(song.g[G_CLOCK] == 1 ? "TEMPO: CLK USB" : "TEMPO: CLK TRS");
+    } else if (s) {                                 /* SELECT knob = global tempo */
         song.g[G_BPM] = (int16_t)clamp(song.g[G_BPM] + accel(EN_SELECT, s, 200), GP[G_BPM].min, GP[G_BPM].max);
         ui.bpm_t = 40;                              /* the header's BPM lights up; no message over the header */
     }
